@@ -24,7 +24,10 @@
 #include <obs-source.h>
 #include <obs.h>
 
+#include <QFile>
 #include <QMessageBox>
+#include <QSet>
+#include <QStandardPaths>
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
 #include <private/qdesktopunixservices_p.h>
@@ -39,6 +42,27 @@ using namespace Qt::Literals::StringLiterals;
 static const QString FREEDESKTOP_DEST = u"org.freedesktop.portal.Desktop"_s;
 static const QString FREEDESKTOP_PATH = u"/org/freedesktop/portal/desktop"_s;
 static const QString GLOBAL_SHORTCUTS_INTERFACE = u"org.freedesktop.portal.GlobalShortcuts"_s;
+
+// Optional allowlist: ~/.config/obs-studio/wayland-hotkeys-allowlist.txt
+// One shortcut ID per line, '#' starts a comment. If the file is missing or
+// empty, every hotkey is registered (upstream behaviour).
+static QSet<QString> s_allowedShortcuts;
+
+static void loadAllowlist()
+{
+    s_allowedShortcuts.clear();
+    QFile file(
+        QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+        + u"/obs-studio/wayland-hotkeys-allowlist.txt"_s
+    );
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+        return;
+    while (!file.atEnd()) {
+        QString line = QString::fromUtf8(file.readLine()).trimmed();
+        if (!line.isEmpty() && !line.startsWith(u'#'))
+            s_allowedShortcuts.insert(line);
+    }
+}
 
 ShortcutsPortal::ShortcutsPortal(QMainWindow* window)
     : m_parentWindow(window)
@@ -121,6 +145,9 @@ void ShortcutsPortal::createShortcut(
     const std::function<void(bool pressed)>& callback
 )
 {
+    if (!s_allowedShortcuts.isEmpty() && !s_allowedShortcuts.contains(name))
+        return;
+
     if (m_shortcuts.contains(name)) {
         qWarning() << "Shortcut" << name << "already registered!";
         return;
@@ -169,6 +196,7 @@ void ShortcutsPortal::createOBSShortcut(obs_hotkey_id id, obs_hotkey_t* hotkey)
 void ShortcutsPortal::createShortcuts()
 {
     m_shortcuts.clear();
+    loadAllowlist();
 
     obs_enum_hotkeys(
         [](void* data, obs_hotkey_id id, obs_hotkey_t* hotkey) {
